@@ -1,0 +1,383 @@
+
+
+#include "Core.hpp"
+#include <vector>
+#include <random>
+#include "main.h"
+
+extern "C" const char *__lsan_default_suppressions()
+{
+    return "leak:libSDL2\n"
+           "leak:SDL_DBus\n";
+}
+
+int screenWidth = 1024;
+int screenHeight = 768;
+
+class QuadRenderer
+{
+private:
+    GLuint quadVAO, quadVBO;
+
+    void setupQuad()
+    {
+        float quadVertices[] = {
+            // positions        // texture coords
+            -1.0f, 1.0f, 0.0f, 0.0f, 1.0f,  // Top-left
+            -1.0f, -1.0f, 0.0f, 0.0f, 0.0f, // Bottom-left
+            1.0f, 1.0f, 0.0f, 1.0f, 1.0f,   // Top-right
+            1.0f, -1.0f, 0.0f, 1.0f, 0.0f,  // Bottom-right
+        };
+
+        glGenVertexArrays(1, &quadVAO);
+        glGenBuffers(1, &quadVBO);
+        glBindVertexArray(quadVAO);
+        glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
+        glBufferData(GL_ARRAY_BUFFER, sizeof(quadVertices), quadVertices, GL_DYNAMIC_DRAW);
+
+        // Position attribute (3 floats)
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)0);
+
+        // Texture coord attribute (2 floats)
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void *)(3 * sizeof(float)));
+
+        glBindVertexArray(0);
+    }
+
+public:
+    QuadRenderer()
+    {
+        setupQuad();
+    }
+     void render(float x, float y, float w, float h, int screenWidth, int screenHeight)
+    {
+        float left   = (2.0f * x) / screenWidth - 1.0f;
+        float right  = (2.0f * (x + w)) / screenWidth - 1.0f;
+        float top    = 1.0f - (2.0f * y) / screenHeight;
+        float bottom = 1.0f - (2.0f * (y + h)) / screenHeight;
+        
+        float quadVertices[] = {
+            // positions           // texture coords
+            left,  top,    0.0f,   0.0f, 1.0f,  // Top-left
+            left,  bottom, 0.0f,   0.0f, 0.0f,  // Bottom-left
+            right, top,    0.0f,   1.0f, 1.0f,  // Top-right
+            right, bottom, 0.0f,   1.0f, 0.0f,  // Bottom-right
+        };
+        
+
+        glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, sizeof(quadVertices), quadVertices);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        
+        glBindVertexArray(quadVAO);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+    }
+    
+    void render()
+    {
+        glBindVertexArray(quadVAO);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        glBindVertexArray(0);
+    }
+};
+
+const char *depthVertexShader = R"(
+#version 300 es
+precision highp float;
+layout (location = 0) in vec3 aPos;
+
+uniform mat4 lightSpaceMatrix;
+uniform mat4 model;
+
+void main()
+{
+    gl_Position = lightSpaceMatrix * model * vec4(aPos, 1.0);
+}
+
+)";
+
+const char *depthFragmentShader = R"(
+#version 300 es
+precision highp float;
+
+void main()
+{             
+    // gl_FragDepth = gl_FragCoord.z;
+}
+
+)";
+
+const char *debugVertexShader = R"(
+#version 300 es
+precision highp float;
+layout (location = 0) in vec3 aPos;
+layout (location = 1) in vec2 aTexCoords;
+
+out vec2 TexCoords;
+
+void main()
+{
+    TexCoords = aTexCoords;
+    gl_Position = vec4(aPos, 1.0);
+}
+
+)";
+
+const char *debugFragmentShader = R"(
+#version 300 es
+precision highp float;
+ out vec4 FragColor;
+
+in vec2 TexCoords;
+
+uniform sampler2D depthMap;
+uniform float near_plane;
+uniform float far_plane;
+
+// required when using a perspective projection matrix
+float LinearizeDepth(float depth)
+{
+    float z = depth * 2.0 - 1.0; // Back to NDC 
+    return (2.0 * near_plane * far_plane) / (far_plane + near_plane - z * (far_plane - near_plane));	
+}
+
+void main()
+{             
+    float depthValue = texture(depthMap, TexCoords).r;
+    // FragColor = vec4(vec3(LinearizeDepth(depthValue) / far_plane), 1.0); // perspective
+    FragColor = vec4(vec3(depthValue), 1.0); // orthographic
+}
+
+)";
+
+int main()
+{
+
+    Device &device = Device::Instance();
+
+    if (!device.Create(screenWidth, screenHeight, "Camera", true, 1))
+    {
+        return 1;
+    }
+
+    Driver &driver = Driver::Instance();
+    driver.SetClearDepth(1.0f);
+    driver.SetClearColor(0.2f, 0.3f, 0.3f, 1.0f);
+
+    Texture *texture = TextureManager::Instance().Load("wall.jpg");
+    // texture.SetGenerateMipmaps(true);
+
+    texture->SetAnisotropy(8.0f);
+    texture->SetMinFilter(FilterMode::LINEAR_MIPMAP);
+    texture->SetMagFilter(FilterMode::LINEAR);
+
+    Camera fpsCamera(CameraType::PERSPECTIVE, CameraMode::FIRST_PERSON);
+    fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 1000.0f);
+    fpsCamera.SetPosition(Vector3(0, 5, 15));
+    fpsCamera.SetTarget(Vector3(0, 0, 100));
+    //   fpsCamera.SetMouseSensitivity(0.002f);
+    fpsCamera.SetMoveSpeed(10.0f);
+
+    Mesh *plane = MeshManager::Instance().CreatePlane("plane", 10, 10, 50, 50);
+    Mesh *cube = MeshManager::Instance().CreateCube("cube");
+
+    Shader *simpleDepthShader = ShaderManager::Instance().Create("depth", depthVertexShader, depthFragmentShader);
+    Shader *debugShader = ShaderManager::Instance().Create("debug", debugVertexShader, debugFragmentShader);
+    debugShader->SetUniform("depthMap", 0);
+
+    Vector3 lightPos(-2, 4.0f, -1.0f);
+
+    // configure depth map FBO
+    const unsigned int SHADOW_WIDTH = 1024, SHADOW_HEIGHT = 1024;
+    // Create framebuffer
+    unsigned int depthMapFBO;
+    glGenFramebuffers(1, &depthMapFBO);
+
+    // Create depth texture
+    unsigned int depthMap;
+    glGenTextures(1, &depthMap);
+    glBindTexture(GL_TEXTURE_2D, depthMap);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, SHADOW_WIDTH, SHADOW_HEIGHT, 0,
+                 GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+    // ADICIONA: Color attachment dummy (não será usado, mas ES pode exigir)
+    unsigned int dummyColor;
+    glGenTextures(1, &dummyColor);
+    glBindTexture(GL_TEXTURE_2D, dummyColor);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SHADOW_WIDTH, SHADOW_HEIGHT, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    // Attach both to framebuffer
+    glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, dummyColor, 0);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, depthMap, 0);
+
+    // Check status
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        LogError("ERROR::FRAMEBUFFER:: Shadow framebuffer is not complete!");
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+    float lastX{0};
+    float lastY{0};
+
+    float near_plane = 1.0f, far_plane = 7.5f;
+
+    bool firstMouse{true};
+
+    Vector3 cubePositions[] = {
+        Vector3(0.0f, 0.0f, 0.0f),
+        Vector3(2.0f, 5.0f, -15.0f),
+        Vector3(-1.5f, -2.2f, -2.5f),
+        Vector3(-3.8f, -2.0f, -12.3f),
+        Vector3(2.4f, -0.4f, -3.5f),
+        Vector3(-1.7f, 3.0f, -7.5f),
+        Vector3(1.3f, -2.0f, -2.5f),
+        Vector3(1.5f, 2.0f, -2.5f),
+        Vector3(1.5f, 0.2f, -1.5f),
+        Vector3(-1.3f, 1.0f, -1.5f)};
+
+    QuadRenderer quad;
+
+    while (device.IsRunning())
+    {
+
+        const float frameTime = device.GetFrameTime();
+        const float SPEED = 25.0f * frameTime;
+
+        SDL_Event event;
+        while (device.PollEvents(&event))
+        {
+            if (event.type == SDL_QUIT)
+            {
+                device.SetShouldClose(true);
+                break;
+            }
+            else if (event.type == SDL_KEYDOWN)
+            {
+                if (event.key.keysym.sym == SDLK_ESCAPE)
+                    device.SetShouldClose(true);
+                break;
+            }
+            else if (event.type == SDL_WINDOWEVENT_RESIZED)
+            {
+                screenWidth = event.window.data1;
+                screenHeight = event.window.data2;
+                fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 1000.0f);
+                driver.SetViewPort(0, 0, screenWidth, screenHeight);
+            }
+        }
+
+        int xposIn, yposIn;
+        u32 IsMouseDown = SDL_GetMouseState(&xposIn, &yposIn);
+
+        if (IsMouseDown & SDL_BUTTON(SDL_BUTTON_LEFT))
+        {
+            float xpos = static_cast<float>(xposIn);
+            float ypos = static_cast<float>(yposIn);
+
+            if (firstMouse)
+            {
+                lastX = xpos;
+                lastY = ypos;
+                firstMouse = false;
+            }
+
+            float xoffset = xpos - lastX;
+            float yoffset = ypos - lastY;
+
+            lastX = xpos;
+            lastY = ypos;
+
+            fpsCamera.MouseLook(xoffset, yoffset);
+        }
+        else
+        {
+            firstMouse = true;
+        }
+
+        const Uint8 *state = SDL_GetKeyboardState(NULL);
+
+        if (state[SDL_SCANCODE_W])
+            fpsCamera.MoveForward(SPEED);
+        if (state[SDL_SCANCODE_S])
+            fpsCamera.MoveForward(-SPEED);
+        if (state[SDL_SCANCODE_A])
+            fpsCamera.MoveRight(-SPEED);
+        if (state[SDL_SCANCODE_D])
+            fpsCamera.MoveRight(SPEED);
+
+        driver.SetTransform(TransformState::VIEW, fpsCamera.GetViewMatrix());
+        driver.SetTransform(TransformState::PROJECTION, fpsCamera.GetProjectionMatrix());
+        driver.SetCulling(CullMode::None);
+
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+
+        Matrix4 view = fpsCamera.GetViewMatrix();
+
+        Matrix4 projection = fpsCamera.GetProjectionMatrix();
+
+        Vector3 cameraPos = fpsCamera.GetPosition();
+
+        // 1. render depth of scene to texture (from light's perspective)
+        Matrix4 lightProjection, lightView;
+        lightProjection.MakeOrtho(-10.0f, 10.0f, -10.0f, 10.0f, near_plane, far_plane);
+        lightView.MakeLookAt(lightPos, Vector3(0.0f, 0.0f, 0.0f), Vector3(0.0f, 1.0f, 0.0f));
+
+        simpleDepthShader->Bind();
+        simpleDepthShader->SetUniformMat4("lightSpaceMatrix",    lightProjection.GetFloatPtr());
+       
+
+        glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
+        glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO);
+        glClear(GL_DEPTH_BUFFER_BIT);
+
+        // Render plane
+        Matrix4 model;
+        model.MakeWorld(Quaternion(), Vector3(0, -2, 0), Vector3(5.0f, 5.0f, 5.0f));
+        simpleDepthShader->SetUniformMat4("model", model.GetFloatPtr());
+        plane->Render();
+
+        // Render cubes
+        for (int i = 0; i < 10; i++)
+        {
+            model.MakeWorld(Quaternion(), cubePositions[i], Vector3(1.0f, 1.0f, 1.0f));
+            simpleDepthShader->SetUniformMat4("model", model.GetFloatPtr());
+            cube->Render();
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+
+        debugShader->Bind();
+        debugShader->SetUniform("near_plane", near_plane);
+        debugShader->SetUniform("far_plane", far_plane);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, depthMap);
+        quad.render(100, 200, 180, 120, screenWidth, screenHeight);
+
+
+
+
+
+        device.Flip();
+    }
+
+    MeshManager::Instance().UnloadAll();
+    ShaderManager::Instance().UnloadAll();
+    TextureManager::Instance().UnloadAll();
+
+    device.Close();
+
+    return 0;
+}

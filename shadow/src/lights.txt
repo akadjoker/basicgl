@@ -1,0 +1,468 @@
+// Sistema de Iluminação Completo - OpenGL ES 3.0
+// Ambient + Point Light + Directional Light + Spotlight
+// Compilar: g++ -o lighting main.cpp -lGLESv2 -lEGL -lglm
+
+#include <GLES3/gl3.h>
+#include <vector>
+#include <glm/glm.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+// ===== VERTEX SHADER =====
+const char* vertexShaderSource = R"(
+#version 300 es
+precision highp float;
+
+layout(location = 0) in vec3 aPosition;
+layout(location = 1) in vec3 aNormal;
+layout(location = 2) in vec2 aTexCoord;
+
+out vec3 FragPos;
+out vec3 Normal;
+out vec2 TexCoord;
+
+uniform mat4 uModel;
+uniform mat4 uView;
+uniform mat4 uProjection;
+uniform mat3 uNormalMatrix;
+
+void main() {
+    FragPos = vec3(uModel * vec4(aPosition, 1.0));
+    Normal = uNormalMatrix * aNormal;
+    TexCoord = aTexCoord;
+    gl_Position = uProjection * uView * vec4(FragPos, 1.0);
+}
+)";
+
+// ===== FRAGMENT SHADER COM MÚLTIPLAS LUZES =====
+const char* fragmentShaderSource = R"(
+#version 300 es
+precision highp float;
+
+in vec3 FragPos;
+in vec3 Normal;
+in vec2 TexCoord;
+
+out vec4 FragColor;
+
+// Material properties
+struct Material {
+    vec3 ambient;
+    vec3 diffuse;
+    vec3 specular;
+    float shininess;
+};
+
+// Directional Light
+struct DirLight {
+    vec3 direction;
+    vec3 ambient;
+    vec3 diffuse;
+    vec3 specular;
+};
+
+// Point Light
+struct PointLight {
+    vec3 position;
+    vec3 ambient;
+    vec3 diffuse;
+    vec3 specular;
+    
+    float constant;
+    float linear;
+    float quadratic;
+};
+
+// Spotlight
+struct SpotLight {
+    vec3 position;
+    vec3 direction;
+    float cutOff;
+    float outerCutOff;
+    
+    vec3 ambient;
+    vec3 diffuse;
+    vec3 specular;
+    
+    float constant;
+    float linear;
+    float quadratic;
+};
+
+#define MAX_POINT_LIGHTS 4
+#define MAX_SPOT_LIGHTS 2
+
+uniform vec3 uViewPos;
+uniform Material uMaterial;
+
+uniform DirLight uDirLight;
+uniform PointLight uPointLights[MAX_POINT_LIGHTS];
+uniform SpotLight uSpotLights[MAX_SPOT_LIGHTS];
+
+uniform int uNumPointLights;
+uniform int uNumSpotLights;
+uniform bool uUseDirLight;
+
+// Function prototypes
+vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir);
+vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir);
+vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir);
+
+void main() {
+    vec3 norm = normalize(Normal);
+    vec3 viewDir = normalize(uViewPos - FragPos);
+    
+    vec3 result = vec3(0.0);
+    
+    // Directional Light
+    if (uUseDirLight) {
+        result += CalcDirLight(uDirLight, norm, viewDir);
+    }
+    
+    // Point Lights
+    for(int i = 0; i < uNumPointLights && i < MAX_POINT_LIGHTS; i++) {
+        result += CalcPointLight(uPointLights[i], norm, FragPos, viewDir);
+    }
+    
+    // Spot Lights
+    for(int i = 0; i < uNumSpotLights && i < MAX_SPOT_LIGHTS; i++) {
+        result += CalcSpotLight(uSpotLights[i], norm, FragPos, viewDir);
+    }
+    
+    FragColor = vec4(result, 1.0);
+}
+
+// Calcular Directional Light
+vec3 CalcDirLight(DirLight light, vec3 normal, vec3 viewDir) {
+    vec3 lightDir = normalize(-light.direction);
+    
+    // Diffuse shading
+    float diff = max(dot(normal, lightDir), 0.0);
+    
+    // Specular shading (Blinn-Phong)
+    vec3 halfwayDir = normalize(lightDir + viewDir);
+    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
+    
+    // Combine results
+    vec3 ambient = light.ambient * uMaterial.ambient;
+    vec3 diffuse = light.diffuse * diff * uMaterial.diffuse;
+    vec3 specular = light.specular * spec * uMaterial.specular;
+    
+    return (ambient + diffuse + specular);
+}
+
+// Calcular Point Light
+vec3 CalcPointLight(PointLight light, vec3 normal, vec3 fragPos, vec3 viewDir) {
+    vec3 lightDir = normalize(light.position - fragPos);
+    
+    // Diffuse shading
+    float diff = max(dot(normal, lightDir), 0.0);
+    
+    // Specular shading (Blinn-Phong)
+    vec3 halfwayDir = normalize(lightDir + viewDir);
+    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
+    
+    // Attenuation
+    float distance = length(light.position - fragPos);
+    float attenuation = 1.0 / (light.constant + light.linear * distance + 
+                               light.quadratic * (distance * distance));
+    
+    // Combine results
+    vec3 ambient = light.ambient * uMaterial.ambient;
+    vec3 diffuse = light.diffuse * diff * uMaterial.diffuse;
+    vec3 specular = light.specular * spec * uMaterial.specular;
+    
+    ambient *= attenuation;
+    diffuse *= attenuation;
+    specular *= attenuation;
+    
+    return (ambient + diffuse + specular);
+}
+
+// Calcular Spot Light
+vec3 CalcSpotLight(SpotLight light, vec3 normal, vec3 fragPos, vec3 viewDir) {
+    vec3 lightDir = normalize(light.position - fragPos);
+    
+    // Diffuse shading
+    float diff = max(dot(normal, lightDir), 0.0);
+    
+    // Specular shading (Blinn-Phong)
+    vec3 halfwayDir = normalize(lightDir + viewDir);
+    float spec = pow(max(dot(normal, halfwayDir), 0.0), uMaterial.shininess);
+    
+    // Attenuation
+    float distance = length(light.position - fragPos);
+    float attenuation = 1.0 / (light.constant + light.linear * distance + 
+                               light.quadratic * (distance * distance));
+    
+    // Spotlight intensity (soft edges)
+    float theta = dot(lightDir, normalize(-light.direction));
+    float epsilon = light.cutOff - light.outerCutOff;
+    float intensity = clamp((theta - light.outerCutOff) / epsilon, 0.0, 1.0);
+    
+    // Combine results
+    vec3 ambient = light.ambient * uMaterial.ambient;
+    vec3 diffuse = light.diffuse * diff * uMaterial.diffuse;
+    vec3 specular = light.specular * spec * uMaterial.specular;
+    
+    ambient *= attenuation * intensity;
+    diffuse *= attenuation * intensity;
+    specular *= attenuation * intensity;
+    
+    return (ambient + diffuse + specular);
+}
+)";
+
+// ===== ESTRUTURAS C++ =====
+
+struct Material {
+    glm::vec3 ambient;
+    glm::vec3 diffuse;
+    glm::vec3 specular;
+    float shininess;
+};
+
+struct DirLight {
+    glm::vec3 direction;
+    glm::vec3 ambient;
+    glm::vec3 diffuse;
+    glm::vec3 specular;
+    bool enabled = true;
+};
+
+struct PointLight {
+    glm::vec3 position;
+    glm::vec3 ambient;
+    glm::vec3 diffuse;
+    glm::vec3 specular;
+    
+    float constant;
+    float linear;
+    float quadratic;
+    bool enabled = true;
+};
+
+struct SpotLight {
+    glm::vec3 position;
+    glm::vec3 direction;
+    float cutOff;
+    float outerCutOff;
+    
+    glm::vec3 ambient;
+    glm::vec3 diffuse;
+    glm::vec3 specular;
+    
+    float constant;
+    float linear;
+    float quadratic;
+    bool enabled = true;
+};
+
+// ===== CLASSE DE GERENCIAMENTO DE LUZES =====
+
+class LightingSystem {
+private:
+    GLuint shaderProgram;
+    
+    DirLight directionalLight;
+    std::vector<PointLight> pointLights;
+    std::vector<SpotLight> spotLights;
+    
+    Material defaultMaterial;
+    
+public:
+    LightingSystem() {
+        setupDefaultLights();
+        setupDefaultMaterial();
+    }
+    
+    void setupDefaultLights() {
+        // Directional Light (Sol)
+        directionalLight.direction = glm::vec3(-0.2f, -1.0f, -0.3f);
+        directionalLight.ambient = glm::vec3(0.05f, 0.05f, 0.05f);
+        directionalLight.diffuse = glm::vec3(0.4f, 0.4f, 0.4f);
+        directionalLight.specular = glm::vec3(0.5f, 0.5f, 0.5f);
+        
+        // Point Light 1 (Vermelho)
+        PointLight pointLight1;
+        pointLight1.position = glm::vec3(2.0f, 1.0f, 2.0f);
+        pointLight1.ambient = glm::vec3(0.05f, 0.0f, 0.0f);
+        pointLight1.diffuse = glm::vec3(0.8f, 0.0f, 0.0f);
+        pointLight1.specular = glm::vec3(1.0f, 0.0f, 0.0f);
+        pointLight1.constant = 1.0f;
+        pointLight1.linear = 0.09f;
+        pointLight1.quadratic = 0.032f;
+        pointLights.push_back(pointLight1);
+        
+        // Point Light 2 (Verde)
+        PointLight pointLight2;
+        pointLight2.position = glm::vec3(-2.0f, 1.0f, 2.0f);
+        pointLight2.ambient = glm::vec3(0.0f, 0.05f, 0.0f);
+        pointLight2.diffuse = glm::vec3(0.0f, 0.8f, 0.0f);
+        pointLight2.specular = glm::vec3(0.0f, 1.0f, 0.0f);
+        pointLight2.constant = 1.0f;
+        pointLight2.linear = 0.09f;
+        pointLight2.quadratic = 0.032f;
+        pointLights.push_back(pointLight2);
+        
+        // Point Light 3 (Azul)
+        PointLight pointLight3;
+        pointLight3.position = glm::vec3(0.0f, 1.0f, -2.0f);
+        pointLight3.ambient = glm::vec3(0.0f, 0.0f, 0.05f);
+        pointLight3.diffuse = glm::vec3(0.0f, 0.0f, 0.8f);
+        pointLight3.specular = glm::vec3(0.0f, 0.0f, 1.0f);
+        pointLight3.constant = 1.0f;
+        pointLight3.linear = 0.09f;
+        pointLight3.quadratic = 0.032f;
+        pointLights.push_back(pointLight3);
+        
+        // Spotlight (Lanterna)
+        SpotLight spotlight;
+        spotlight.position = glm::vec3(0.0f, 5.0f, 0.0f);
+        spotlight.direction = glm::vec3(0.0f, -1.0f, 0.0f);
+        spotlight.cutOff = glm::cos(glm::radians(12.5f));
+        spotlight.outerCutOff = glm::cos(glm::radians(17.5f));
+        spotlight.ambient = glm::vec3(0.0f);
+        spotlight.diffuse = glm::vec3(1.0f, 1.0f, 1.0f);
+        spotlight.specular = glm::vec3(1.0f, 1.0f, 1.0f);
+        spotlight.constant = 1.0f;
+        spotlight.linear = 0.09f;
+        spotlight.quadratic = 0.032f;
+        spotLights.push_back(spotlight);
+    }
+    
+    void setupDefaultMaterial() {
+        defaultMaterial.ambient = glm::vec3(0.2f, 0.2f, 0.2f);
+        defaultMaterial.diffuse = glm::vec3(0.8f, 0.8f, 0.8f);
+        defaultMaterial.specular = glm::vec3(1.0f, 1.0f, 1.0f);
+        defaultMaterial.shininess = 32.0f;
+    }
+    
+    void setShaderProgram(GLuint program) {
+        shaderProgram = program;
+    }
+    
+    void updateUniforms(const glm::vec3& viewPos) {
+        glUseProgram(shaderProgram);
+        
+        // View Position
+        GLint viewPosLoc = glGetUniformLocation(shaderProgram, "uViewPos");
+        glUniform3fv(viewPosLoc, 1, glm::value_ptr(viewPos));
+        
+        // Material
+        setMaterialUniforms(defaultMaterial);
+        
+        // Directional Light
+        GLint useDirLightLoc = glGetUniformLocation(shaderProgram, "uUseDirLight");
+        glUniform1i(useDirLightLoc, directionalLight.enabled ? 1 : 0);
+        
+        if (directionalLight.enabled) {
+            setDirLightUniforms(directionalLight);
+        }
+        
+        // Point Lights
+        int activePointLights = 0;
+        for (size_t i = 0; i < pointLights.size() && i < 4; i++) {
+            if (pointLights[i].enabled) {
+                setPointLightUniforms(pointLights[i], i);
+                activePointLights++;
+            }
+        }
+        GLint numPointLightsLoc = glGetUniformLocation(shaderProgram, "uNumPointLights");
+        glUniform1i(numPointLightsLoc, activePointLights);
+        
+        // Spot Lights
+        int activeSpotLights = 0;
+        for (size_t i = 0; i < spotLights.size() && i < 2; i++) {
+            if (spotLights[i].enabled) {
+                setSpotLightUniforms(spotLights[i], i);
+                activeSpotLights++;
+            }
+        }
+        GLint numSpotLightsLoc = glGetUniformLocation(shaderProgram, "uNumSpotLights");
+        glUniform1i(numSpotLightsLoc, activeSpotLights);
+    }
+    
+    void setMaterialUniforms(const Material& mat) {
+        GLint ambientLoc = glGetUniformLocation(shaderProgram, "uMaterial.ambient");
+        GLint diffuseLoc = glGetUniformLocation(shaderProgram, "uMaterial.diffuse");
+        GLint specularLoc = glGetUniformLocation(shaderProgram, "uMaterial.specular");
+        GLint shininessLoc = glGetUniformLocation(shaderProgram, "uMaterial.shininess");
+        
+        glUniform3fv(ambientLoc, 1, glm::value_ptr(mat.ambient));
+        glUniform3fv(diffuseLoc, 1, glm::value_ptr(mat.diffuse));
+        glUniform3fv(specularLoc, 1, glm::value_ptr(mat.specular));
+        glUniform1f(shininessLoc, mat.shininess);
+    }
+    
+    void setDirLightUniforms(const DirLight& light) {
+        std::string base = "uDirLight.";
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "direction").c_str()), 1, glm::value_ptr(light.direction));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "ambient").c_str()), 1, glm::value_ptr(light.ambient));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "diffuse").c_str()), 1, glm::value_ptr(light.diffuse));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "specular").c_str()), 1, glm::value_ptr(light.specular));
+    }
+    
+    void setPointLightUniforms(const PointLight& light, int index) {
+        std::string base = "uPointLights[" + std::to_string(index) + "].";
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "position").c_str()), 1, glm::value_ptr(light.position));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "ambient").c_str()), 1, glm::value_ptr(light.ambient));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "diffuse").c_str()), 1, glm::value_ptr(light.diffuse));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "specular").c_str()), 1, glm::value_ptr(light.specular));
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "constant").c_str()), light.constant);
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "linear").c_str()), light.linear);
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "quadratic").c_str()), light.quadratic);
+    }
+    
+    void setSpotLightUniforms(const SpotLight& light, int index) {
+        std::string base = "uSpotLights[" + std::to_string(index) + "].";
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "position").c_str()), 1, glm::value_ptr(light.position));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "direction").c_str()), 1, glm::value_ptr(light.direction));
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "cutOff").c_str()), light.cutOff);
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "outerCutOff").c_str()), light.outerCutOff);
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "ambient").c_str()), 1, glm::value_ptr(light.ambient));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "diffuse").c_str()), 1, glm::value_ptr(light.diffuse));
+        glUniform3fv(glGetUniformLocation(shaderProgram, (base + "specular").c_str()), 1, glm::value_ptr(light.specular));
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "constant").c_str()), light.constant);
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "linear").c_str()), light.linear);
+        glUniform1f(glGetUniformLocation(shaderProgram, (base + "quadratic").c_str()), light.quadratic);
+    }
+    
+    // Funções para modificar luzes em runtime
+    void setDirectionalLight(const DirLight& light) { directionalLight = light; }
+    void addPointLight(const PointLight& light) { pointLights.push_back(light); }
+    void addSpotLight(const SpotLight& light) { spotLights.push_back(light); }
+    
+    DirLight& getDirectionalLight() { return directionalLight; }
+    std::vector<PointLight>& getPointLights() { return pointLights; }
+    std::vector<SpotLight>& getSpotLights() { return spotLights; }
+};
+
+// ===== EXEMPLO DE USO =====
+/*
+int main() {
+    // Inicializar OpenGL ES 3.0 context...
+    
+    // Compilar shaders
+    GLuint shaderProgram = compileShaderProgram(vertexShaderSource, fragmentShaderSource);
+    
+    // Criar sistema de iluminação
+    LightingSystem lighting;
+    lighting.setShaderProgram(shaderProgram);
+    
+    // Game loop
+    while (!shouldClose) {
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        
+        // Atualizar uniforms
+        glm::vec3 cameraPos = camera.getPosition();
+        lighting.updateUniforms(cameraPos);
+        
+        // Renderizar objetos...
+        
+        // Swap buffers
+    }
+    
+    return 0;
+}
+*/
