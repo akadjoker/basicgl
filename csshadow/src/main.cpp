@@ -204,6 +204,64 @@ float SampleShadowMap(int cascadeIndex, vec2 uv)
     return texture(shadowMap[0], uv).r;
 }
 
+float ShadowCalculation2(int cascadeIndex, vec4 fragPosLightSpace)
+{
+    vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
+    projCoords = projCoords * 0.5 + 0.5;
+    
+    if(projCoords.z > 1.0)
+        return 0.0;
+    
+    if(projCoords.x < 0.0 || projCoords.x > 1.0 || projCoords.y < 0.0 || projCoords.y > 1.0)
+        return 0.0;
+    
+    float closestDepth = SampleShadowMap(cascadeIndex, projCoords.xy); 
+    float currentDepth = projCoords.z;
+    
+    vec3 normal = normalize(Normal);
+    vec3 lightDir = normalize(lightPos - FragPos);
+    
+    // Bias melhorado: constante + slope, com tan(acos) para precisão em ângulos
+    float cosTheta = max(dot(normal, lightDir), 0.0);
+    float slopeBias = 0.001 * tan(acos(cosTheta));  // Mantido, mas agora somado a constante
+    float constantBias = 0.0005;  // Adicionado: bias fixo para superfícies planas
+    float baseBias = constantBias + slopeBias;
+    
+    // Escala adaptativa por cascata: projeta bias de mundo para espaço de profundidade
+    // Usa a distância da cascata para escalar (maior bias em mundo para cascatas distantes)
+    float cascadeDistance = (cascadeIndex == cascadeCount - 1) ? farPlane : cascadePlaneDistances[cascadeIndex];
+    float depthScale = cascadeDistance / farPlane;  // Normaliza pela far plane total
+    const float worldBiasFactor = 0.02;  // Ajuste em unidades de mundo (tune isso!)
+    float worldBias = worldBiasFactor * depthScale;  // Bias maior para distâncias maiores
+    
+    // Projeta para espaço de profundidade (aproximação simples via derivada de profundidade)
+    float depthBias = baseBias + (worldBias / (farPlane * 100.0));  // Escala para [0-1]; ajuste o 100.0 pela resolução
+    
+    // Clamp para evitar exageros (descomentei e ajustei baseado em testes comuns)
+    depthBias = clamp(depthBias, 0.0001, 0.005 * depthScale);  // Menor clamp para cascatas próximas, maior para distantes
+    
+    // Ajuste final por resolução do shadow map (opcional, mas melhora em resoluções baixas)
+    vec2 texelSize = 1.0 / shadowMapSize;
+    depthBias *= (1.0 + texelSize.x * 2.0);  // Fator pequeno baseado em texel para anti-acne
+ 
+    float shadow = 0.0;
+    vec2 texelSizePCF = 1.0 / shadowMapSize;
+    int pcfCount = 2;
+    int numSamples = (pcfCount * 2 + 1) * (pcfCount * 2 + 1);
+    
+    for(int x = -pcfCount; x <= pcfCount; ++x)
+    {
+        for(int y = -pcfCount; y <= pcfCount; ++y)
+        {
+            float pcfDepth = SampleShadowMap(cascadeIndex, projCoords.xy + vec2(x, y) * texelSizePCF); 
+            shadow += currentDepth - depthBias > pcfDepth ? 1.0 : 0.0;        
+        }    
+    }
+    shadow /= float(numSamples);
+    
+    return shadow;
+}
+
 float ShadowCalculation(int cascadeIndex, vec4 fragPosLightSpace)
 {
     vec3 projCoords = fragPosLightSpace.xyz / fragPosLightSpace.w;
@@ -243,6 +301,7 @@ float ShadowCalculation(int cascadeIndex, vec4 fragPosLightSpace)
 
  
    // bias = clamp(bias, 0.0001, 0.01);
+   bias = clamp(bias, 0.00005, 0.01);
     
   
     float shadow = 0.0;
@@ -589,13 +648,16 @@ int main()
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
+        float nearPlane = 0.1f;
+        float farPlane = 800.0f;
+
+         fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, farPlane);
         glm::mat4 view = fpsCamera.GetViewMatrix();
         glm::mat4 projection = fpsCamera.GetProjectionMatrix();
         glm::vec3 cameraPos = fpsCamera.GetPosition();
 
+
         // Calcular splits das cascatas
-        float nearPlane = 0.1f;
-        float farPlane = 800.0f;
         auto cascadeSplits = getCascadeSplits(nearPlane, farPlane, CASCADE_COUNT);
         
         std::vector<glm::mat4> lightSpaceMatrices;
@@ -607,7 +669,7 @@ int main()
         {
             float splitDist = cascadeSplits[i];
             
-            glm::mat4 proj = glm::perspective(glm::radians(45.0f), 
+            glm::mat4 proj = glm::perspective(glm::radians(60.0f), 
                 (float)screenWidth / (float)screenHeight, 
                 lastSplitDist, splitDist);
             
