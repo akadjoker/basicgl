@@ -520,9 +520,7 @@ int main()
         return 1;
     }
 
-    Driver &driver = Driver::Instance();
-    driver.SetClearDepth(1.0f);
-    driver.SetClearColor(0.2f, 0.3f, 0.3f, 1.0f);
+ 
 
     Texture *texture = TextureManager::Instance().Load("wall.jpg");
     // texture.SetGenerateMipmaps(true);
@@ -531,13 +529,8 @@ int main()
     texture->SetMinFilter(FilterMode::LINEAR_MIPMAP);
     texture->SetMagFilter(FilterMode::LINEAR);
 
-    Camera fpsCamera(CameraType::PERSPECTIVE, CameraMode::FIRST_PERSON);
-    fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 1000.0f);
-    fpsCamera.SetPosition(glm::vec3(0, 5, 15));
-    fpsCamera.SetTarget(glm::vec3(0, 0, 100));
-    fpsCamera.SetMouseSensitivity(0.002f);
-    fpsCamera.SetMoveSpeed(10.0f);
-
+    Camera fpsCamera(glm::vec3(0.0f, 5.0f, 15.0f));
+    
     Mesh *plane = MeshManager::Instance().CreateCube("palne",100);
     //Mesh *plane = MeshManager::Instance().CreatePlane("plane", 10, 10, 50, 50);
     Mesh *cube = MeshManager::Instance().CreateCube("cube");
@@ -584,8 +577,8 @@ int main()
             {
                 screenWidth = event.window.data1;
                 screenHeight = event.window.data2;
-                fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 1000.0f);
-                driver.SetViewPort(0, 0, screenWidth, screenHeight);
+          
+                glViewport(0, 0, screenWidth, screenHeight);
             }
         }
 
@@ -610,7 +603,7 @@ int main()
             lastX = xpos;
             lastY = ypos;
 
-            fpsCamera.MouseLook(xoffset, yoffset);
+                 fpsCamera.ProcessMouseMovement(xoffset, yoffset);
         }
         else
         {
@@ -620,24 +613,26 @@ int main()
         const Uint8 *state = SDL_GetKeyboardState(NULL);
 
         if (state[SDL_SCANCODE_W])
-            fpsCamera.MoveForward(SPEED);
+            fpsCamera.ProcessKeyboard(FORWARD,SPEED);
         if (state[SDL_SCANCODE_S])
-            fpsCamera.MoveForward(-SPEED);
+            fpsCamera.ProcessKeyboard(BACKWARD,-SPEED);
         if (state[SDL_SCANCODE_A])
-            fpsCamera.MoveRight(-SPEED);
+            fpsCamera.ProcessKeyboard(LEFT,-SPEED);
         if (state[SDL_SCANCODE_D])
-            fpsCamera.MoveRight(SPEED);
+            fpsCamera.ProcessKeyboard(RIGHT,SPEED);
 
  
-        driver.SetCulling(CullMode::None);
+           glDisable(GL_CULL_FACE);
 
-        driver.Clear(CLEAR_COLOR | CLEAR_DEPTH);
+        glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         glm::mat4 view = fpsCamera.GetViewMatrix();
 
-        glm::mat4 projection = fpsCamera.GetProjectionMatrix();
+        glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)device.GetWidth() / (float)device.GetHeight(), 0.1f, 1000.0f);
+     
 
-        glm::vec3 cameraPos = fpsCamera.GetPosition();
+        glm::vec3 cameraPos = fpsCamera.Position;
 
         // === 1. GEOMETRY PASS ===
         glBindFramebuffer(GL_FRAMEBUFFER, ssao.gBuffer);

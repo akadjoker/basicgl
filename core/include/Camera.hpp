@@ -8,110 +8,123 @@
 #include <glm/gtx/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
-enum class CameraType
-{
-    PERSPECTIVE,
-    ORTHOGRAPHIC
+ 
+// Defines several possible options for camera movement. Used as abstraction to stay away from window-system specific input methods
+enum Camera_Movement {
+    FORWARD,
+    BACKWARD,
+    LEFT,
+    RIGHT
 };
 
-enum class CameraMode
-{
-    FREE_FLY,     // Voa livremente
-    FIRST_PERSON, // FPS camera
-    ORBIT,        // Orbita em torno de target
-    FIXED         // Posição fixa
-};
+// Default camera values
+const float YAW         = -90.0f;
+const float PITCH       =  0.0f;
+const float SPEED       =  2.5f;
+const float SENSITIVITY =  0.1f;
+const float ZOOM        =  45.0f;
 
+
+// An abstract camera class that processes input and calculates the corresponding Euler Angles, Vectors and Matrices for use in OpenGL
 class Camera
 {
-private:
-    CameraType m_type;
-    CameraMode m_mode;
-    
-    // Position and orientation
-    glm::vec3 m_position;
-    glm::vec3 m_target;
-    glm::vec3 m_up;
-    glm::quat m_orientation;
-
-    // Perspective projection parameters
-    float m_fov;
-    float m_aspectRatio;
-    float m_nearPlane;
-    float m_farPlane;
-
-    // Orthographic projection parameters
-    float m_left, m_right, m_bottom, m_top;
-
-    // Computed matrices
-    mutable glm::mat4 m_viewMatrix;
-    mutable glm::mat4 m_projectionMatrix;
-    mutable glm::mat4 m_viewProjectionMatrix;
-    mutable bool m_viewDirty;
-    mutable bool m_projectionDirty;
-
-    // Movement parameters
-    float m_moveSpeed;
-    float m_rotationSpeed;
-    float m_mouseSensitivity;
-
-    // FPS camera specific
-    float m_pitch; // X-axis rotation
-    float m_yaw;   // Y-axis rotation
-    float m_roll;  // Z-axis rotation
-
-    // Orbit camera specific
-    glm::vec3 m_orbitCenter;
-    float m_orbitDistance;
-
 public:
-    Camera(CameraType type = CameraType::PERSPECTIVE, CameraMode mode = CameraMode::FREE_FLY);
-    ~Camera() = default;
+    // camera Attributes
+    glm::vec3 Position;
+    glm::vec3 Front;
+    glm::vec3 Up;
+    glm::vec3 Right;
+    glm::vec3 WorldUp;
+    // euler Angles
+    float Yaw;
+    float Pitch;
+    // camera options
+    float MovementSpeed;
+    float MouseSensitivity;
+    float Zoom;
 
-    // Setup methods
-    void SetPerspective(float fov, float aspectRatio, float nearPlane, float farPlane);
-    void SetOrthographic(float left, float right, float bottom, float top, float nearPlane, float farPlane);
-    void SetLookAt(const glm::vec3& position, const glm::vec3& target, const glm::vec3& up = glm::vec3(0, 1, 0));
+    // constructor with vectors
+    Camera(glm::vec3 position = glm::vec3(0.0f, 0.0f, 0.0f), glm::vec3 up = glm::vec3(0.0f, 1.0f, 0.0f), float yaw = YAW, float pitch = PITCH) : Front(glm::vec3(0.0f, 0.0f, -1.0f)), MovementSpeed(SPEED), MouseSensitivity(SENSITIVITY), Zoom(ZOOM)
+    {
+        Position = position;
+        WorldUp = up;
+        Yaw = yaw;
+        Pitch = pitch;
+        UpdateCamera();
+    }
+    // constructor with scalar values
+    Camera(float posX, float posY, float posZ, float upX, float upY, float upZ, float yaw, float pitch) : Front(glm::vec3(0.0f, 0.0f, -1.0f)), MovementSpeed(SPEED), MouseSensitivity(SENSITIVITY), Zoom(ZOOM)
+    {
+        Position = glm::vec3(posX, posY, posZ);
+        WorldUp = glm::vec3(upX, upY, upZ);
+        Yaw = yaw;
+        Pitch = pitch;
+        UpdateCamera();
+    }
 
-    // Position and orientation
-    void SetPosition(const glm::vec3& position);
-    void SetTarget(const glm::vec3& target);
-    void SetOrientation(const glm::quat& orientation);
+    // returns the view matrix calculated using Euler Angles and the LookAt Matrix
+    glm::mat4 GetViewMatrix()
+    {
+        return glm::lookAt(Position, Position + Front, Up);
+    }
 
-    // FPS camera controls
-    void Move(const glm::vec3& direction, float deltaTime);
-    void MoveForward(float distance);
-    void MoveRight(float distance);
-    void MoveUp(float distance);
-    void Rotate(float pitch, float yaw, float roll = 0.0f);
-    void MouseLook(float deltaX, float deltaY);
+    // processes input received from any keyboard-like input system. Accepts input parameter in the form of camera defined ENUM (to abstract it from windowing systems)
+    void ProcessKeyboard(Camera_Movement direction, float deltaTime)
+    {
+        float velocity = MovementSpeed * deltaTime;
+        if (direction == FORWARD)
+            Position += Front * velocity;
+        if (direction == BACKWARD)
+            Position -= Front * velocity;
+        if (direction == LEFT)
+            Position -= Right * velocity;
+        if (direction == RIGHT)
+            Position += Right * velocity;
+    }
 
-    // Orbit camera controls
-    void OrbitAround(const glm::vec3& center, float distance);
-    void OrbitRotate(float deltaTheta, float deltaPhi);
+    // processes input received from a mouse input system. Expects the offset value in both the x and y direction.
+    void ProcessMouseMovement(float xoffset, float yoffset, GLboolean constrainPitch = true)
+    {
+        xoffset *= MouseSensitivity;
+        yoffset *= MouseSensitivity;
 
-    // Matrix access
-    const glm::mat4& GetViewMatrix() const;
-    const glm::mat4& GetProjectionMatrix() const;
-    const glm::mat4& GetViewProjectionMatrix() const;
+        Yaw   += xoffset;
+        Pitch += yoffset;
 
-    // Getters
-    const glm::vec3& GetPosition() const { return m_position; }
-    const glm::vec3& GetTarget() const { return m_target; }
-    const glm::vec3& GetUp() const { return m_up; }
-    glm::vec3 GetForward() const;
-    glm::vec3 GetRight() const;
+        // make sure that when pitch is out of bounds, screen doesn't get flipped
+        if (constrainPitch)
+        {
+            if (Pitch > 89.0f)
+                Pitch = 89.0f;
+            if (Pitch < -89.0f)
+                Pitch = -89.0f;
+        }
 
-    float GetFOV() const { return m_fov; }
-    float GetAspectRatio() const { return m_aspectRatio; }
+        // update Front, Right and Up Vectors using the updated Euler angles
+        UpdateCamera();
+    }
 
-    // Settings
-    void SetMoveSpeed(float speed) { m_moveSpeed = speed; }
-    void SetRotationSpeed(float speed) { m_rotationSpeed = speed; }
-    void SetMouseSensitivity(float sensitivity) { m_mouseSensitivity = sensitivity; }
+    // processes input received from a mouse scroll-wheel event. Only requires input on the vertical wheel-axis
+    void ProcessMouseScroll(float yoffset)
+    {
+        Zoom -= (float)yoffset;
+        if (Zoom < 1.0f)
+            Zoom = 1.0f;
+        if (Zoom > 45.0f)
+            Zoom = 45.0f;
+    }
 
-private:
-    void UpdateViewMatrix() const;
-    void UpdateProjectionMatrix() const;
-    void UpdateFromQuaternion();
+
+    void UpdateCamera()
+    {
+        // calculate the new Front vector
+        glm::vec3 front;
+        front.x = cos(glm::radians(Yaw)) * cos(glm::radians(Pitch));
+        front.y = sin(glm::radians(Pitch));
+        front.z = sin(glm::radians(Yaw)) * cos(glm::radians(Pitch));
+        Front = glm::normalize(front);
+        // also re-calculate the Right and Up vector
+        Right = glm::normalize(glm::cross(Front, WorldUp));  // normalize the vectors, because their length gets closer to 0 the more you look up or down which results in slower movement.
+        Up    = glm::normalize(glm::cross(Right, Front));
+    }
 };

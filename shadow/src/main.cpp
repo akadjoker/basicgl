@@ -276,9 +276,7 @@ int main()
         return 1;
     }
 
-    Driver &driver = Driver::Instance();
-    driver.SetClearDepth(1.0f);
-    driver.SetClearColor(0.2f, 0.3f, 0.3f, 1.0f);
+ 
 
     Texture *texture = TextureManager::Instance().Load("wall.jpg");
     // texture.SetGenerateMipmaps(true);
@@ -290,13 +288,11 @@ int main()
  
 
 
-    Camera fpsCamera(CameraType::PERSPECTIVE, CameraMode::FIRST_PERSON);
-    fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 1000.0f);
-    fpsCamera.SetPosition(glm::vec3(0, 5, 15));
-    fpsCamera.SetTarget(glm::vec3(0, 0, 100));
-    fpsCamera.SetMouseSensitivity(0.002f);
-    fpsCamera.SetMoveSpeed(10.0f);
+    Camera fpsCamera(glm::vec3(0, 5, 15));
 
+
+ 
+ 
     Mesh *plane = MeshManager::Instance().CreatePlane("plane", 10, 10, 50, 50);
     Mesh *cube = MeshManager::Instance().CreateCube("cube");
 
@@ -391,13 +387,7 @@ int main()
                     device.SetShouldClose(true);
                 break;
             }
-            else if (event.type == SDL_WINDOWEVENT_RESIZED)
-            {
-                screenWidth = event.window.data1;
-                screenHeight = event.window.data2;
- 
-                driver.SetViewPort(0, 0, screenWidth, screenHeight);
-            }
+          
         }
 
         int xposIn, yposIn;
@@ -420,7 +410,7 @@ int main()
 
             lastX = xpos;
             lastY = ypos;
-             fpsCamera.MouseLook(xoffset, yoffset);
+             fpsCamera.ProcessMouseMovement(xoffset, yoffset);
       
         }
         else
@@ -430,23 +420,18 @@ int main()
 
         const Uint8 *state = SDL_GetKeyboardState(NULL);
         if (state[SDL_SCANCODE_W])
-            fpsCamera.MoveForward(SPEED);
+            fpsCamera.ProcessKeyboard(FORWARD,SPEED);
         if (state[SDL_SCANCODE_S])
-            fpsCamera.MoveForward(-SPEED);
+            fpsCamera.ProcessKeyboard(BACKWARD,SPEED);
         if (state[SDL_SCANCODE_A])
-            fpsCamera.MoveRight(-SPEED);
+            fpsCamera.ProcessKeyboard(LEFT,SPEED);
         if (state[SDL_SCANCODE_D])
-            fpsCamera.MoveRight(SPEED);
+            fpsCamera.ProcessKeyboard(RIGHT,SPEED);
        
- 
-        driver.SetCulling(CullMode::None);
-
+        glEnable(GL_DEPTH_TEST);
+        glDisable(GL_CULL_FACE);
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-
-        glm::mat4 view = fpsCamera.GetViewMatrix();
-        glm::mat4 projection = fpsCamera.GetProjectionMatrix();
-        glm::vec3 cameraPos = fpsCamera.GetPosition();
 
         // 1. render depth of scene to texture (from light's perspective)
         glm::mat4 lightProjection, lightView;
@@ -483,8 +468,16 @@ int main()
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
+
+
+
+        glm::mat4 view = fpsCamera.GetViewMatrix();
+        glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)device.GetWidth() / (float)device.GetHeight(), 0.1f, 1000.0f);
+        glm::vec3 cameraPos = fpsCamera.Position;
+
+
         // reset viewport
-        glViewport(0, 0, screenWidth, screenHeight);
+        glViewport(0, 0, device.GetWidth() , (float)device.GetHeight());
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         // 2. render scene as normal using the generated depth/shadow map
@@ -515,14 +508,63 @@ int main()
             cube->Render();
         }
 
+        //mirror
+          // reset viewport
+        glViewport(0, screenHeight-255, 255, 255);
+
+
+       projection = glm::perspective(glm::radians(45.0f), (float)255 / (float)255, 0.1f, 1000.0f);
+
+
+ 
+
+       
+       float old_pitch= fpsCamera.Pitch;
+       fpsCamera.Pitch = -fpsCamera.Pitch;
+       fpsCamera.UpdateCamera();
+       view = fpsCamera.GetViewMatrix();
+        
+        shader->Bind();
+        shader->SetUniform("diffuseTexture", 0);
+        shader->SetUniform("shadowMap", 1);
+        shader->SetUniformMat4("projection", &projection[0][0]);
+        shader->SetUniformMat4("view", &view[0][0]);
+        shader->SetUniformMat4("lightSpaceMatrix", &lightSpaceMatrix[0][0]);
+        shader->SetUniform("lightPos", lightPos.x, lightPos.y, lightPos.z);
+        shader->SetUniform("viewPos", cameraPos.x, cameraPos.y, cameraPos.z);
+
+        shader->SetTexture2D("diffuseTexture", texture->GetHandle(), 0);
+        shader->SetTexture2D("shadowMap", depthMap, 1);
+
+        
+        model = glm::mat4(1.0f);
+        model = glm::translate(model, glm::vec3(0.0f, -1.0f, 0.0));
+        model = glm::scale(model, glm::vec3(2.0f));
+        shader->SetUniformMat4("model", &model[0][0]);
+        plane->Render();
+        for (int i = 0; i < 10; i++)
+        {
+            model = glm::mat4(1.0f);
+            model = glm::translate(model, cubePositions[i]);
+            model = glm::scale(model, glm::vec3(1.0f));
+            shader->SetUniformMat4("model", &model[0][0]);
+            cube->Render();
+        }
+        fpsCamera.Pitch = old_pitch;
+        fpsCamera.UpdateCamera();
+       
+
+//        fpsCamera.Rotate(last_yaw,last_pitch,0.0f);
+
+
         // render Depth map to quad for visual debugging
-        debugShader->Bind();
-        debugShader->SetUniform("depthMap", 0);
-        debugShader->SetUniform("near_plane", near_plane);
-        debugShader->SetUniform("far_plane", far_plane);
-        glActiveTexture(GL_TEXTURE0);
-        glBindTexture(GL_TEXTURE_2D, depthMap);
-        quad.render(0, 0, 200, 200, screenWidth, screenHeight);
+        // debugShader->Bind();
+        // debugShader->SetUniform("depthMap", 0);
+        // debugShader->SetUniform("near_plane", near_plane);
+        // debugShader->SetUniform("far_plane", far_plane);
+        // glActiveTexture(GL_TEXTURE0);
+        // glBindTexture(GL_TEXTURE_2D, depthMap);
+        // quad.render(0, 0, 200, 200, screenWidth, screenHeight);
 
         device.Flip();
     }

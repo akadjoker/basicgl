@@ -31,10 +31,26 @@ private:
     void setupQuad()
     {
         float quadVertices[] = {
-            -1.0f, 1.0f, 0.0f, 0.0f, 1.0f,
-            -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
-            1.0f, 1.0f, 0.0f, 1.0f, 1.0f,
-            1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
+            -1.0f,
+            1.0f,
+            0.0f,
+            0.0f,
+            1.0f,
+            -1.0f,
+            -1.0f,
+            0.0f,
+            0.0f,
+            0.0f,
+            1.0f,
+            1.0f,
+            0.0f,
+            1.0f,
+            1.0f,
+            1.0f,
+            -1.0f,
+            0.0f,
+            1.0f,
+            0.0f,
         };
 
         glGenVertexArrays(1, &quadVAO);
@@ -54,7 +70,7 @@ private:
 
 public:
     QuadRenderer() { setupQuad(); }
-    
+
     void render(float x, float y, float w, float h, int screenWidth, int screenHeight)
     {
         float left = (2.0f * x) / screenWidth - 1.0f;
@@ -63,10 +79,26 @@ public:
         float bottom = 1.0f - (2.0f * (y + h)) / screenHeight;
 
         float quadVertices[] = {
-            left, top, 0.0f, 0.0f, 1.0f,
-            left, bottom, 0.0f, 0.0f, 0.0f,
-            right, top, 0.0f, 1.0f, 1.0f,
-            right, bottom, 0.0f, 1.0f, 0.0f,
+            left,
+            top,
+            0.0f,
+            0.0f,
+            1.0f,
+            left,
+            bottom,
+            0.0f,
+            0.0f,
+            0.0f,
+            right,
+            top,
+            0.0f,
+            1.0f,
+            1.0f,
+            right,
+            bottom,
+            0.0f,
+            1.0f,
+            0.0f,
         };
 
         glBindBuffer(GL_ARRAY_BUFFER, quadVBO);
@@ -391,11 +423,11 @@ void main()
 }
 )";
 
-std::vector<glm::vec4> getFrustumCornersWorldSpace(const glm::mat4& proj, const glm::mat4& view)
+std::vector<glm::vec4> getFrustumCornersWorldSpace(const glm::mat4 &proj, const glm::mat4 &view)
 {
     const auto inv = glm::inverse(proj * view);
     std::vector<glm::vec4> frustumCorners;
-    
+
     for (unsigned int x = 0; x < 2; ++x)
     {
         for (unsigned int y = 0; y < 2; ++y)
@@ -403,10 +435,10 @@ std::vector<glm::vec4> getFrustumCornersWorldSpace(const glm::mat4& proj, const 
             for (unsigned int z = 0; z < 2; ++z)
             {
                 const glm::vec4 pt = inv * glm::vec4(
-                    2.0f * x - 1.0f,
-                    2.0f * y - 1.0f,
-                    2.0f * z - 1.0f,
-                    1.0f);
+                                               2.0f * x - 1.0f,
+                                               2.0f * y - 1.0f,
+                                               2.0f * z - 1.0f,
+                                               1.0f);
                 frustumCorners.push_back(pt / pt.w);
             }
         }
@@ -415,13 +447,13 @@ std::vector<glm::vec4> getFrustumCornersWorldSpace(const glm::mat4& proj, const 
 }
 
 glm::mat4 getLightSpaceMatrix(const float nearPlane, const float farPlane,
-                               const glm::mat4& proj, const glm::mat4& view,
-                               const glm::vec3& lightDir)
+                              const glm::mat4 &proj, const glm::mat4 &view,
+                              const glm::vec3 &lightDir)
 {
     const auto corners = getFrustumCornersWorldSpace(proj, view);
-    
+
     glm::vec3 center = glm::vec3(0, 0, 0);
-    for (const auto& v : corners)
+    for (const auto &v : corners)
     {
         center += glm::vec3(v);
     }
@@ -435,8 +467,8 @@ glm::mat4 getLightSpaceMatrix(const float nearPlane, const float farPlane,
     float maxY = std::numeric_limits<float>::lowest();
     float minZ = std::numeric_limits<float>::max();
     float maxZ = std::numeric_limits<float>::lowest();
-    
-    for (const auto& v : corners)
+
+    for (const auto &v : corners)
     {
         const auto trf = lightView * v;
         minX = std::min(minX, trf.x);
@@ -446,7 +478,7 @@ glm::mat4 getLightSpaceMatrix(const float nearPlane, const float farPlane,
         minZ = std::min(minZ, trf.z);
         maxZ = std::max(maxZ, trf.z);
     }
- 
+
     constexpr float zMult = 10.0f;
     if (minZ < 0)
     {
@@ -473,9 +505,9 @@ std::vector<float> getCascadeSplits(float nearPlane, float farPlane, int cascade
 {
     std::vector<float> splits;
     splits.resize(cascadeCount);
-    
-    float lambda = 0.75f;  
-    
+
+    float lambda = 0.75f;
+
     for (int i = 0; i < cascadeCount; ++i)
     {
         float p = (i + 1) / static_cast<float>(cascadeCount);
@@ -483,7 +515,7 @@ std::vector<float> getCascadeSplits(float nearPlane, float farPlane, int cascade
         float uniform = nearPlane + (farPlane - nearPlane) * p;
         splits[i] = lambda * log + (1.0f - lambda) * uniform;
     }
-    
+
     return splits;
 }
 
@@ -496,21 +528,12 @@ int main()
         return 1;
     }
 
-    Driver &driver = Driver::Instance();
-    driver.SetClearDepth(1.0f);
-    driver.SetClearColor(0.2f, 0.3f, 0.3f, 1.0f);
-
     Texture *texture = TextureManager::Instance().Load("wall.jpg");
     texture->SetAnisotropy(8.0f);
     texture->SetMinFilter(FilterMode::LINEAR_MIPMAP);
     texture->SetMagFilter(FilterMode::LINEAR);
 
-    Camera fpsCamera(CameraType::PERSPECTIVE, CameraMode::FIRST_PERSON);
-    fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 200.0f);
-    fpsCamera.SetPosition(glm::vec3(0, 5, 15));
-    fpsCamera.SetTarget(glm::vec3(0, 0, 100));
-    fpsCamera.SetMouseSensitivity(0.002f);
-    fpsCamera.SetMoveSpeed(10.0f);
+    Camera fpsCamera(glm::vec3(0, 5, 15));
 
     Mesh *plane = MeshManager::Instance().CreatePlane("plane", 10, 10, 50, 50);
     Mesh *cube = MeshManager::Instance().CreateCube("cube");
@@ -523,16 +546,16 @@ int main()
     unsigned int depthMapFBO[CASCADE_COUNT];
     unsigned int depthMaps[CASCADE_COUNT];
     unsigned int dummyColors[CASCADE_COUNT];
-    
+
     for (int i = 0; i < CASCADE_COUNT; ++i)
     {
         glGenFramebuffers(1, &depthMapFBO[i]);
-        
+
         glGenTextures(1, &depthMaps[i]);
         glBindTexture(GL_TEXTURE_2D, depthMaps[i]);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT16, SHADOW_WIDTH, SHADOW_HEIGHT, 0,
                      GL_DEPTH_COMPONENT, GL_UNSIGNED_SHORT, NULL);
-     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER);
@@ -572,8 +595,7 @@ int main()
         glm::vec3(1.3f, 1.5f, -2.5f),
         glm::vec3(1.5f, 1.5f, -10.5f),
         glm::vec3(5.5f, 1.5f, -15.5f),
-        glm::vec3(-5.3f, 1.5f, -20.5f)
-    };
+        glm::vec3(-5.3f, 1.5f, -20.5f)};
 
     QuadRenderer quad;
 
@@ -606,8 +628,8 @@ int main()
             {
                 screenWidth = event.window.data1;
                 screenHeight = event.window.data2;
-                driver.SetViewPort(0, 0, screenWidth, screenHeight);
-                fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 200.0f);
+                glViewport(0, 0, screenWidth, screenHeight);
+                //  fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, 200.0f);
             }
         }
 
@@ -631,7 +653,7 @@ int main()
 
             lastX = xpos;
             lastY = ypos;
-            fpsCamera.MouseLook(xoffset, yoffset);
+            fpsCamera.ProcessMouseMovement(xoffset, yoffset);
         }
         else
         {
@@ -639,43 +661,47 @@ int main()
         }
 
         const Uint8 *state = SDL_GetKeyboardState(NULL);
-        if (state[SDL_SCANCODE_W]) fpsCamera.MoveForward(SPEED);
-        if (state[SDL_SCANCODE_S]) fpsCamera.MoveForward(-SPEED);
-        if (state[SDL_SCANCODE_A]) fpsCamera.MoveRight(-SPEED);
-        if (state[SDL_SCANCODE_D]) fpsCamera.MoveRight(SPEED);
 
-        driver.SetCulling(CullMode::None);
+        if (state[SDL_SCANCODE_W])
+            fpsCamera.ProcessKeyboard(FORWARD, SPEED);
+        if (state[SDL_SCANCODE_S])
+            fpsCamera.ProcessKeyboard(BACKWARD, -SPEED);
+        if (state[SDL_SCANCODE_A])
+            fpsCamera.ProcessKeyboard(LEFT, -SPEED);
+        if (state[SDL_SCANCODE_D])
+            fpsCamera.ProcessKeyboard(RIGHT, SPEED);
+
+        glDisable(GL_CULL_FACE);
         glClearColor(0.1f, 0.1f, 0.1f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
         float nearPlane = 0.1f;
         float farPlane = 800.0f;
 
-         fpsCamera.SetPerspective(45.0f, (float)screenWidth / (float)screenHeight, 0.1f, farPlane);
-        glm::mat4 view = fpsCamera.GetViewMatrix();
-        glm::mat4 projection = fpsCamera.GetProjectionMatrix();
-        glm::vec3 cameraPos = fpsCamera.GetPosition();
+        glm::mat4 projection = glm::perspective(glm::radians(45.0f), (float)device.GetWidth() / (float)device.GetHeight(), 0.1f, 1000.0f);
 
+        glm::mat4 view = fpsCamera.GetViewMatrix();
+                glm::vec3 cameraPos = fpsCamera.Position;
 
         // Calcular splits das cascatas
         auto cascadeSplits = getCascadeSplits(nearPlane, farPlane, CASCADE_COUNT);
-        
+
         std::vector<glm::mat4> lightSpaceMatrices;
         glm::vec3 lightDir = glm::normalize(lightPos);
-        
+
         // Gerar matrizes para cada cascata
         float lastSplitDist = nearPlane;
         for (int i = 0; i < CASCADE_COUNT; ++i)
         {
             float splitDist = cascadeSplits[i];
-            
-            glm::mat4 proj = glm::perspective(glm::radians(60.0f), 
-                (float)screenWidth / (float)screenHeight, 
-                lastSplitDist, splitDist);
-            
+
+            glm::mat4 proj = glm::perspective(glm::radians(60.0f),
+                                              (float)screenWidth / (float)screenHeight,
+                                              lastSplitDist, splitDist);
+
             auto lightMatrix = getLightSpaceMatrix(lastSplitDist, splitDist, proj, view, lightDir);
             lightSpaceMatrices.push_back(lightMatrix);
-            
+
             lastSplitDist = splitDist;
         }
 
@@ -684,21 +710,21 @@ int main()
         glViewport(0, 0, SHADOW_WIDTH, SHADOW_HEIGHT);
         glEnable(GL_CULL_FACE);
         glCullFace(GL_FRONT);
-        
+
         for (int cascade = 0; cascade < CASCADE_COUNT; ++cascade)
         {
             glBindFramebuffer(GL_FRAMEBUFFER, depthMapFBO[cascade]);
             glClear(GL_DEPTH_BUFFER_BIT);
-            
+
             simpleDepthShader->SetUniformMat4("lightSpaceMatrix", &lightSpaceMatrices[cascade][0][0]);
-            
+
             // Render scene
             glm::mat4 model = glm::mat4(1.0f);
             model = glm::translate(model, glm::vec3(0.0f, -1.0f, 0.0));
             model = glm::scale(model, glm::vec3(2.0f));
-            //simpleDepthShader->SetUniformMat4("model", &model[0][0]);
-           // plane->Render();
-            
+            // simpleDepthShader->SetUniformMat4("model", &model[0][0]);
+            // plane->Render();
+
             for (int i = 0; i < 10; i++)
             {
                 model = glm::mat4(1.0f);
@@ -708,7 +734,7 @@ int main()
                 cube->Render();
             }
         }
-       //glDisable(GL_CULL_FACE);
+        // glDisable(GL_CULL_FACE);
         glCullFace(GL_BACK);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, screenWidth, screenHeight);
@@ -725,17 +751,17 @@ int main()
         shader->SetUniform("viewPos", cameraPos.x, cameraPos.y, cameraPos.z);
         shader->SetUniform("farPlane", farPlane);
         shader->SetUniform("shadowMapSize", SHADOW_WIDTH, SHADOW_HEIGHT);
-        
+
         // Passar matrizes e splits das cascatas
         for (int i = 0; i < CASCADE_COUNT; ++i)
         {
             std::string uniformName = "lightSpaceMatrices[" + std::to_string(i) + "]";
             shader->SetUniformMat4(uniformName.c_str(), &lightSpaceMatrices[i][0][0]);
-            
+
             uniformName = "cascadePlaneDistances[" + std::to_string(i) + "]";
             shader->SetUniform(uniformName.c_str(), cascadeSplits[i]);
         }
-        
+
         shader->SetTexture2D("diffuseTexture", texture->GetHandle(), 0);
         for (int i = 0; i < CASCADE_COUNT; ++i)
         {
@@ -749,7 +775,7 @@ int main()
         model = glm::scale(model, glm::vec3(4.0f));
         shader->SetUniformMat4("model", &model[0][0]);
         plane->Render();
-        
+
         // Renderizar cubos
         for (int i = 0; i < 10; i++)
         {
@@ -769,9 +795,8 @@ int main()
             glBindTexture(GL_TEXTURE_2D, depthMaps[i]);
             quad.render(i * 210, 0, 200, 200, screenWidth, screenHeight);
         }
-        
-        // Print cascade info (apenas primeira frame para não poluir)
 
+        // Print cascade info (apenas primeira frame para não poluir)
 
         device.Flip();
     }
